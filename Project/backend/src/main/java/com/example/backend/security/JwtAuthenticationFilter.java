@@ -24,6 +24,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         this.jwtService = jwtService;
     }
 
+    // JWT authentication is not required for login or registration.
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getServletPath();
+
+        return path.startsWith("/api/auth/")
+                || request.getMethod().equalsIgnoreCase("OPTIONS");
+    }
+
     @Override
     protected void doFilterInternal(
             HttpServletRequest request,
@@ -41,7 +50,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String email = jwtService.extractUsername(token);
                 String role = jwtService.extractRole(token);
 
-                if (email != null && role != null
+                if (email != null
+                        && role != null
                         && SecurityContextHolder.getContext().getAuthentication() == null
                         && jwtService.isTokenValid(token, email)) {
 
@@ -49,7 +59,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             new UsernamePasswordAuthenticationToken(
                                     email,
                                     null,
-                                    List.of(new SimpleGrantedAuthority("ROLE_" + role))
+                                    List.of(
+                                            new SimpleGrantedAuthority("ROLE_" + role)
+                                    )
                             );
 
                     SecurityContextHolder.getContext()
