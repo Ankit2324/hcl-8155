@@ -1,34 +1,73 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import "./Dashboard.css";
 import ChatPanel from "./ChatPanel";
 
 const API = "http://localhost:8080/api";
+
+function getToken() {
+  return (
+    localStorage.getItem("token") ||
+    localStorage.getItem("jwtToken") ||
+    localStorage.getItem("accessToken") ||
+    ""
+  );
+}
+
+function normalizeStatus(status = "") {
+  const value = String(status).toUpperCase().replace(/[\s-]+/g, "_");
+
+  if (value === "IN_PROGRESS") return "IN_PROGRESS";
+  if (value === "RESOLVED") return "RESOLVED";
+  if (value === "REJECTED") return "REJECTED";
+  return "PENDING";
+}
+
+function formatStatus(status) {
+  return normalizeStatus(status)
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function formatDate(date) {
+  if (!date) return "Date unavailable";
+
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "Date unavailable";
+
+  return parsed.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 function Dashboard({ user, onLogout }) {
   const [complaints, setComplaints] = useState([]);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("General");
+  const [filter, setFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [filter, setFilter] = useState("All");
+  const [chatComplaint, setChatComplaint] = useState(null);
 
-  const token =
-    localStorage.getItem("token") ||
-    localStorage.getItem("jwtToken") ||
-    localStorage.getItem("accessToken");
+  const headers = useMemo(() => {
+    const token = getToken();
 
-  const headers = {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
+    return {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  }, []);
 
   const fetchComplaints = useCallback(async () => {
     if (!user?.id) {
       setLoading(false);
+      setError("User information is missing. Please login again.");
       return;
     }
 
@@ -41,50 +80,48 @@ function Dashboard({ user, onLogout }) {
       );
 
       if (!response.ok) {
-        throw new Error("Unable to fetch complaints.");
+        throw new Error("Unable to load your complaints.");
       }
 
       const data = await response.json();
       setComplaints(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Something went wrong.");
     } finally {
       setLoading(false);
     }
-  }, [user?.id]);
+  }, [user?.id, headers]);
 
   useEffect(() => {
     fetchComplaints();
   }, [fetchComplaints]);
 
-  const submitComplaint = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
 
     if (!title.trim() || !description.trim()) {
-      setError("Please fill in all required fields.");
+      setError("Please enter both complaint title and description.");
       return;
     }
 
-    setSubmitting(true);
-    setError("");
-    setSuccess("");
-
     try {
-      const response = await fetch(
-        `${API}/complaints?userId=${user.id}`,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            title: title.trim(),
-            description: description.trim(),
-            category,
-          }),
-        }
-      );
+      setSubmitting(true);
+      setError("");
+      setSuccess("");
+
+      const response = await fetch(`${API}/complaints`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          title: title.trim(),
+          description: description.trim(),
+          category,
+        }),
+      });
 
       if (!response.ok) {
-        throw new Error("Complaint submission failed.");
+        const message = await response.text();
+        throw new Error(message || "Complaint submission failed.");
       }
 
       setTitle("");
@@ -94,175 +131,177 @@ function Dashboard({ user, onLogout }) {
 
       await fetchComplaints();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Unable to submit complaint.");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const filteredComplaints =
-    filter === "All"
-      ? complaints
-      : complaints.filter(
-          (complaint) =>
-            (complaint.status || "").toLowerCase() ===
-            filter.toLowerCase()
-        );
+  const counts = useMemo(() => {
+    return complaints.reduce(
+      (result, complaint) => {
+        const status = normalizeStatus(complaint.status);
+        result.total += 1;
+        result[status] += 1;
+        return result;
+      },
+      {
+        total: 0,
+        PENDING: 0,
+        IN_PROGRESS: 0,
+        RESOLVED: 0,
+        REJECTED: 0,
+      }
+    );
+  }, [complaints]);
 
-  const getStatusClass = (status) => {
-    const value = (status || "").toLowerCase();
+  const filteredComplaints = useMemo(() => {
+    if (filter === "ALL") return complaints;
 
-    if (value.includes("resolve")) return "resolved";
-    if (value.includes("progress")) return "progress";
-    if (value.includes("reject")) return "rejected";
-
-    return "pending";
-  };
-
-  const stats = {
-    total: complaints.length,
-    pending: complaints.filter(
-      (c) => (c.status || "").toLowerCase() === "pending"
-    ).length,
-    progress: complaints.filter(
-      (c) => (c.status || "").toLowerCase().includes("progress")
-    ).length,
-    resolved: complaints.filter(
-      (c) => (c.status || "").toLowerCase().includes("resolv")
-    ).length,
-  };
-
-  const formatDate = (date) => {
-    if (!date) return "Date unavailable";
-
-    return new Date(date).toLocaleDateString("en-IN", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
-  };
+    return complaints.filter(
+      (complaint) => normalizeStatus(complaint.status) === filter
+    );
+  }, [complaints, filter]);
 
   return (
-    <div className="dashboard-container">
-      <header className="dashboard-header">
-        <div>
-          <h2>Resolve</h2>
-          <span>Complaint Management System</span>
+    <div className="user-dashboard">
+      <header className="user-header">
+        <div className="user-brand">
+          <div className="user-brand-icon">C</div>
+          <div>
+            <h1>Complaint Portal</h1>
+            <p>Online Complaint Management System</p>
+          </div>
         </div>
 
-        <div className="dashboard-user">
-          <div className="user-avatar">
-            {(user?.name || "U").charAt(0).toUpperCase()}
-          </div>
-
-          <div>
+        <div className="user-header-right">
+          <div className="user-welcome">
+            <span>Welcome,</span>
             <strong>{user?.name || "User"}</strong>
-            <small>{user?.email || ""}</small>
           </div>
-
-          <button className="logout-btn" onClick={onLogout}>
+          <button className="user-logout-btn" onClick={onLogout}>
             Logout
           </button>
         </div>
       </header>
 
-      <main className="dashboard-main">
-        <section className="dashboard-welcome">
+      <main className="user-main">
+        <section className="user-intro">
           <div>
-            <h1>Welcome, {user?.name || "User"} 👋</h1>
-            <p>
-              Submit complaints, track their progress and communicate
-              with the support team.
-            </p>
+            <span className="user-eyebrow">USER DASHBOARD</span>
+            <h2>Your Complaints, Your Voice.</h2>
+            <p>Submit complaints and track their progress in one place.</p>
           </div>
 
-          <button onClick={fetchComplaints} className="refresh-btn">
+          <button
+            className="refresh-btn"
+            onClick={fetchComplaints}
+            disabled={loading}
+          >
             ↻ Refresh
           </button>
         </section>
 
-        <section className="dashboard-stats">
-          <div className="stat-card">
-            <span>Total Complaints</span>
-            <h2>{stats.total}</h2>
-            <small>All submitted complaints</small>
+        {error && <div className="dashboard-alert error-alert">{error}</div>}
+        {success && (
+          <div className="dashboard-alert success-alert">{success}</div>
+        )}
+
+        <section className="user-stats">
+          <div className="user-stat-card total-stat">
+            <span className="stat-icon">▤</span>
+            <p>Total Complaints</p>
+            <h2>{counts.total}</h2>
+            <span>All submitted complaints</span>
           </div>
 
-          <div className="stat-card">
-            <span>Pending</span>
-            <h2>{stats.pending}</h2>
-            <small>Waiting for action</small>
+          <div className="user-stat-card pending-stat">
+            <span className="stat-icon">◷</span>
+            <p>Pending</p>
+            <h2>{counts.PENDING}</h2>
+            <span>Waiting for action</span>
           </div>
 
-          <div className="stat-card">
-            <span>In Progress</span>
-            <h2>{stats.progress}</h2>
-            <small>Currently being handled</small>
+          <div className="user-stat-card progress-stat">
+            <span className="stat-icon">↻</span>
+            <p>In Progress</p>
+            <h2>{counts.IN_PROGRESS}</h2>
+            <span>Currently being handled</span>
           </div>
 
-          <div className="stat-card">
-            <span>Resolved</span>
-            <h2>{stats.resolved}</h2>
-            <small>Successfully completed</small>
+          <div className="user-stat-card resolved-stat">
+            <span className="stat-icon">✓</span>
+            <p>Resolved</p>
+            <h2>{counts.RESOLVED}</h2>
+            <span>Successfully completed</span>
           </div>
         </section>
 
-        <section className="dashboard-section">
-          <div className="section-heading">
+        <section className="user-section">
+          <div className="user-section-heading">
             <div>
               <h2>Submit a Complaint</h2>
               <p>Tell us about the issue you are facing.</p>
             </div>
           </div>
 
-          <form className="complaint-form" onSubmit={submitComplaint}>
-            <label>Complaint Title</label>
-            <input
-              type="text"
-              placeholder="Enter complaint title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={150}
-              required
-            />
-
-            <label>Category</label>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              <option value="General">General</option>
-              <option value="Technical">Technical</option>
-              <option value="Infrastructure">Infrastructure</option>
-              <option value="Service">Service</option>
-              <option value="Billing">Billing</option>
-              <option value="Other">Other</option>
-            </select>
-
-            <label>Description</label>
-            <textarea
-              placeholder="Describe your complaint in detail..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={5}
-              maxLength={5000}
-              required
-            />
-
-            <div className="form-footer">
-              <small>{description.length}/5000 characters</small>
-              <button type="submit" disabled={submitting}>
-                {submitting ? "Submitting..." : "Submit Complaint"}
-              </button>
+          <form className="complaint-form" onSubmit={handleSubmit}>
+            <div className="form-field">
+              <label htmlFor="complaint-title">Complaint Title</label>
+              <input
+                id="complaint-title"
+                type="text"
+                placeholder="Enter complaint title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={150}
+                required
+              />
             </div>
-          </form>
 
-          {error && <p className="dashboard-error">{error}</p>}
-          {success && <p className="dashboard-success">{success}</p>}
+            <div className="form-field">
+              <label htmlFor="complaint-category">Category</label>
+              <select
+                id="complaint-category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                <option value="General">General</option>
+                <option value="Technical">Technical</option>
+                <option value="Infrastructure">Infrastructure</option>
+                <option value="Service">Service</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+
+            <div className="form-field description-field">
+              <label htmlFor="complaint-description">Description</label>
+              <textarea
+                id="complaint-description"
+                placeholder="Describe your complaint in detail..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={5000}
+                rows={5}
+                required
+              />
+              <span className="character-count">
+                {description.length}/5000 characters
+              </span>
+            </div>
+
+            <button
+              type="submit"
+              className="submit-complaint-btn"
+              disabled={submitting}
+            >
+              {submitting ? "Submitting..." : "+ Submit Complaint"}
+            </button>
+          </form>
         </section>
 
-        <section className="dashboard-section">
-          <div className="section-heading">
+        <section className="user-section complaints-section">
+          <div className="user-section-heading complaints-heading">
             <div>
               <h2>My Complaints</h2>
               <p>Track and manage your submitted complaints.</p>
@@ -272,88 +311,123 @@ function Dashboard({ user, onLogout }) {
               className="complaint-filter"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
+              aria-label="Filter complaints"
             >
-              <option value="All">All Complaints</option>
-              <option value="Pending">Pending</option>
-              <option value="In Progress">In Progress</option>
-              <option value="Resolved">Resolved</option>
-              <option value="Rejected">Rejected</option>
+              <option value="ALL">All Complaints</option>
+              <option value="PENDING">Pending</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="RESOLVED">Resolved</option>
+              <option value="REJECTED">Rejected</option>
             </select>
           </div>
 
           {loading ? (
-            <div className="dashboard-empty">Loading complaints...</div>
+            <div className="complaints-empty">Loading your complaints...</div>
           ) : filteredComplaints.length === 0 ? (
-            <div className="dashboard-empty">
+            <div className="complaints-empty">
+              <div className="empty-icon">▤</div>
               <h3>No complaints found</h3>
-              <p>Your complaints will appear here after submission.</p>
+              <p>
+                {filter === "ALL"
+                  ? "You have not submitted any complaints yet."
+                  : "No complaints are available in this category."}
+              </p>
             </div>
           ) : (
             <div className="complaint-list">
-              {filteredComplaints.map((complaint) => (
-                <article className="complaint-card" key={complaint.id}>
-                  <div className="complaint-card-top">
-                    <div>
-                      <span className="complaint-id">
-                        Complaint #{complaint.id}
+              {filteredComplaints.map((complaint) => {
+                const status = normalizeStatus(complaint.status);
+
+                return (
+                  <article className="complaint-card" key={complaint.id}>
+                    <div className="complaint-card-top">
+                      <div>
+                        <span className="complaint-number">
+                          COMPLAINT #{complaint.id}
+                        </span>
+                        <h3>{complaint.title}</h3>
+                      </div>
+
+                      <span className={`status-badge status-${status.toLowerCase()}`}>
+                        {formatStatus(status)}
                       </span>
-                      <h3>{complaint.title}</h3>
                     </div>
 
-                    <span
-                      className={`status-badge ${getStatusClass(
-                        complaint.status
-                      )}`}
-                    >
-                      {complaint.status || "Pending"}
-                    </span>
-                  </div>
+                    <p className="complaint-description">
+                      {complaint.description}
+                    </p>
 
-                  <p className="complaint-description">
-                    {complaint.description}
-                  </p>
-
-                  <div className="complaint-meta">
-                    <span>Category: {complaint.category || "General"}</span>
-                    <span>
-                      Submitted: {formatDate(complaint.createdAt)}
-                    </span>
-                  </div>
-
-                  <div className="complaint-timeline">
-                    <div className="timeline-step active">
-                      <span>1</span>
-                      <small>Submitted</small>
+                    <div className="complaint-meta">
+                      <span>
+                        <strong>Category:</strong>{" "}
+                        {complaint.category || "General"}
+                      </span>
+                      <span>
+                        <strong>Submitted:</strong>{" "}
+                        {formatDate(complaint.createdAt)}
+                      </span>
                     </div>
 
-                    <div
-                      className={`timeline-step ${
-                        complaint.status !== "Pending" ? "active" : ""
-                      }`}
-                    >
-                      <span>2</span>
-                      <small>Processing</small>
-                    </div>
+                    {complaint.updatedAt && (
+                      <p className="complaint-updated">
+                        Last updated: {formatDate(complaint.updatedAt)}
+                      </p>
+                    )}
 
-                    <div
-                      className={`timeline-step ${
-                        getStatusClass(complaint.status) === "resolved"
-                          ? "active"
-                          : ""
-                      }`}
-                    >
-                      <span>3</span>
-                      <small>Resolved</small>
-                    </div>
-                  </div>
+                    <div className="complaint-card-footer">
+                      <span className="tracking-label">
+                        Current status: {formatStatus(status)}
+                      </span>
 
-                  <ChatPanel complaintId={complaint.id} user={user} />
-                </article>
-              ))}
+                      <button
+                        className="chat-open-btn"
+                        onClick={() => setChatComplaint(complaint)}
+                      >
+                        Open Chat
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>
+
+        <footer className="user-footer">
+          Online Complaint Management System · User Portal
+        </footer>
       </main>
+
+      {chatComplaint && (
+        <div
+          className="user-chat-overlay"
+          onClick={() => setChatComplaint(null)}
+        >
+          <div
+            className="user-chat-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="user-chat-heading">
+              <div>
+                <h3>Complaint Chat</h3>
+                <p>Complaint #{chatComplaint.id} · {chatComplaint.title}</p>
+              </div>
+              <button
+                className="chat-close-btn"
+                onClick={() => setChatComplaint(null)}
+                aria-label="Close chat"
+              >
+                ×
+              </button>
+            </div>
+
+            <ChatPanel
+              complaintId={chatComplaint.id}
+              user={user}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

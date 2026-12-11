@@ -1,5 +1,21 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip,
+  Legend,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  LineChart,
+  Line,
+} from "recharts";
+
 import "./AdminDashboard.css";
 import ChatPanel from "./ChatPanel";
 import AdminNotifications from "./AdminNotifications";
@@ -13,6 +29,8 @@ const STATUS_OPTIONS = [
   { value: "REJECTED", label: "Rejected" },
 ];
 
+const CHART_COLORS = ["#f59e0b", "#3b82f6", "#22c55e", "#ef4444"];
+
 function normalizeStatus(status) {
   const value = String(status || "PENDING")
     .trim()
@@ -25,10 +43,10 @@ function normalizeStatus(status) {
 }
 
 function getStatusLabel(status) {
-  const normalized = normalizeStatus(status);
   return (
-    STATUS_OPTIONS.find((option) => option.value === normalized)?.label ||
-    normalized
+    STATUS_OPTIONS.find(
+      (option) => option.value === normalizeStatus(status)
+    )?.label || "Pending"
   );
 }
 
@@ -102,10 +120,7 @@ function AdminDashboard({ user, onLogout }) {
         throw new Error(message || "Unable to update complaint status.");
       }
 
-      const updatedComplaint = {
-        ...complaint,
-        status,
-      };
+      const updatedComplaint = { ...complaint, status };
 
       setComplaints((previous) =>
         previous.map((item) =>
@@ -115,6 +130,10 @@ function AdminDashboard({ user, onLogout }) {
 
       if (selectedComplaint?.id === complaint.id) {
         setSelectedComplaint(updatedComplaint);
+      }
+
+      if (chatComplaint?.id === complaint.id) {
+        setChatComplaint(updatedComplaint);
       }
 
       setSuccess(
@@ -129,6 +148,7 @@ function AdminDashboard({ user, onLogout }) {
     }
   };
 
+  // Dashboard statistics
   const stats = useMemo(
     () => ({
       total: complaints.length,
@@ -141,9 +161,78 @@ function AdminDashboard({ user, onLogout }) {
       resolved: complaints.filter(
         (c) => normalizeStatus(c.status) === "RESOLVED"
       ).length,
+      rejected: complaints.filter(
+        (c) => normalizeStatus(c.status) === "REJECTED"
+      ).length,
     }),
     [complaints]
   );
+
+  // Pie chart: complaint status distribution
+  const statusChartData = useMemo(
+    () => [
+      { name: "Pending", value: stats.pending },
+      { name: "In Progress", value: stats.progress },
+      { name: "Resolved", value: stats.resolved },
+      { name: "Rejected", value: stats.rejected },
+    ],
+    [stats]
+  );
+
+  // Bar chart: category-wise complaints
+  const categoryChartData = useMemo(() => {
+    const counts = {};
+
+    complaints.forEach((complaint) => {
+      const category = complaint.category || "General";
+      counts[category] = (counts[category] || 0) + 1;
+    });
+
+    return Object.entries(counts)
+      .map(([category, total]) => ({
+        category,
+        total,
+      }))
+      .sort((a, b) => b.total - a.total);
+  }, [complaints]);
+
+  // Line chart: monthly complaint trends for last 6 months
+  const monthlyChartData = useMemo(() => {
+    const now = new Date();
+
+    const months = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(
+        now.getFullYear(),
+        now.getMonth() - (5 - index),
+        1
+      );
+
+      return {
+        key: `${date.getFullYear()}-${date.getMonth()}`,
+        month: date.toLocaleDateString("en-IN", {
+          month: "short",
+          year: "2-digit",
+        }),
+        total: 0,
+      };
+    });
+
+    complaints.forEach((complaint) => {
+      if (!complaint.createdAt) return;
+
+      const date = new Date(complaint.createdAt);
+      if (Number.isNaN(date.getTime())) return;
+
+      const key = `${date.getFullYear()}-${date.getMonth()}`;
+      const month = months.find((item) => item.key === key);
+
+      if (month) {
+        month.total += 1;
+      }
+    });
+
+    return months;
+  }, [complaints]);
 
   const filteredComplaints = useMemo(() => {
     return complaints.filter((complaint) => {
@@ -247,9 +336,7 @@ function AdminDashboard({ user, onLogout }) {
           getStatusLabel(c.status),
           formatDate(c.createdAt),
         ]),
-        styles: {
-          fontSize: 8,
-        },
+        styles: { fontSize: 8 },
       });
 
       doc.save("complaints-report.pdf");
@@ -289,6 +376,7 @@ function AdminDashboard({ user, onLogout }) {
           </button>
         </section>
 
+        {/* STATISTICS */}
         <section className="admin-stats">
           <div className="admin-stat-card">
             <span>Total Complaints</span>
@@ -311,6 +399,116 @@ function AdminDashboard({ user, onLogout }) {
           </div>
         </section>
 
+        {/* ANALYTICS */}
+        <section className="admin-analytics">
+          <div className="admin-analytics-heading">
+            <h2>Complaint Analytics</h2>
+            <p>Visual overview of complaint performance and trends.</p>
+          </div>
+
+          <div className="admin-chart-grid">
+            {/* PIE CHART */}
+            <div className="admin-chart-card">
+              <h3>Complaint Status Distribution</h3>
+
+              {stats.total === 0 ? (
+                <div className="admin-chart-empty">
+                  No complaint data available.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height={280}>
+                  <PieChart>
+                    <Pie
+                      data={statusChartData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="45%"
+                      outerRadius={90}
+                      innerRadius={48}
+                      paddingAngle={3}
+                      label
+                    >
+                      {statusChartData.map((entry, index) => (
+                        <Cell
+                          key={entry.name}
+                          fill={CHART_COLORS[index]}
+                        />
+                      ))}
+                    </Pie>
+
+                    <Tooltip />
+                    <Legend verticalAlign="bottom" />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            {/* BAR CHART */}
+            <div className="admin-chart-card">
+              <h3>Category-wise Complaints</h3>
+
+              {categoryChartData.length === 0 ? (
+                <div className="admin-chart-empty">
+                  No category data available.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height={280}>
+                  <BarChart
+                    data={categoryChartData}
+                    margin={{ top: 15, right: 15, left: 0, bottom: 10 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="category"
+                      tick={{ fontSize: 11 }}
+                      interval={0}
+                    />
+                    <YAxis allowDecimals={false} />
+                    <Tooltip />
+                    <Bar
+                      dataKey="total"
+                      name="Complaints"
+                      fill="#3b82f6"
+                      radius={[7, 7, 0, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            {/* MONTHLY LINE CHART */}
+            <div className="admin-chart-card admin-chart-wide">
+              <h3>Monthly Complaint Trends</h3>
+
+              <ResponsiveContainer width="100%" height={280}>
+                <LineChart
+                  data={monthlyChartData}
+                  margin={{ top: 15, right: 20, left: 0, bottom: 5 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="month" />
+                  <YAxis allowDecimals={false} />
+                  <Tooltip />
+                  <Legend />
+                  <Line
+                    type="monotone"
+                    dataKey="total"
+                    name="Complaints"
+                    stroke="#2563eb"
+                    strokeWidth={3}
+                    activeDot={{ r: 7 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </section>
+
+        {/* COMPLAINT MANAGEMENT */}
         <section className="admin-section">
           <div className="admin-section-heading">
             <div>
@@ -437,12 +635,14 @@ function AdminDashboard({ user, onLogout }) {
           )}
         </section>
 
+        {/* NOTIFICATIONS */}
         <section className="admin-section">
           <h2>Notifications</h2>
           <AdminNotifications />
         </section>
       </main>
 
+      {/* COMPLAINT DETAILS MODAL */}
       {selectedComplaint && (
         <div
           className="admin-modal-overlay"
@@ -498,6 +698,7 @@ function AdminDashboard({ user, onLogout }) {
         </div>
       )}
 
+      {/* CHAT MODAL */}
       {chatComplaint && (
         <div
           className="admin-modal-overlay"

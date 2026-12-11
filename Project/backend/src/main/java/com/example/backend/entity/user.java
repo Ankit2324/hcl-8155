@@ -22,6 +22,12 @@ public class user {
 
     private String role = "USER";
 
+    // Department for automatic complaint assignment
+    private String department;
+
+    // Whether admin is available for assignments
+    private boolean active = true;
+
     public user() {
     }
 
@@ -63,5 +69,21 @@ public class user {
 
     public void setRole(String role) {
         this.role = role;
+    }
+
+    public String getDepartment() {
+        return department;
+    }
+
+    public void setDepartment(String department) {
+        this.department = department;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
     }
 }

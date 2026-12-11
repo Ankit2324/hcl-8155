@@ -7,7 +7,9 @@ import com.example.backend.repository.ComplaintRepository;
 import com.example.backend.repository.UserRepository;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
@@ -18,25 +20,57 @@ public class ComplaintService {
     private final UserRepository userRepository;
     private final NotificationService notificationService;
     private final EmailNotificationService emailNotificationService;
+    private final PriorityDetectionService priorityDetectionService;
+    private final AssignmentService assignmentService;
 
     public ComplaintService(
             ComplaintRepository complaintRepository,
             UserRepository userRepository,
             NotificationService notificationService,
-            EmailNotificationService emailNotificationService) {
+            EmailNotificationService emailNotificationService,
+            PriorityDetectionService priorityDetectionService,
+            AssignmentService assignmentService) {
 
         this.complaintRepository = complaintRepository;
         this.userRepository = userRepository;
         this.notificationService = notificationService;
         this.emailNotificationService = emailNotificationService;
+        this.priorityDetectionService = priorityDetectionService;
+        this.assignmentService = assignmentService;
     }
 
     private user getUserByEmail(String email) {
+
         return userRepository.findByEmail(email)
                 .orElseThrow(() ->
                         new RuntimeException("User not found"));
     }
 
+    // Calculate SLA deadline according to priority
+    private LocalDateTime calculateSlaDeadline(String priority) {
+
+        LocalDateTime now = LocalDateTime.now();
+
+        if (priority == null) {
+            return now.plusHours(24);
+        }
+
+        return switch (priority.trim().toUpperCase()) {
+
+            case "CRITICAL" -> now.plusHours(2);
+
+            case "HIGH" -> now.plusHours(8);
+
+            case "MEDIUM" -> now.plusHours(24);
+
+            case "LOW" -> now.plusHours(72);
+
+            default -> now.plusHours(24);
+        };
+    }
+
+    // Create complaint with automatic priority, SLA and assignment
+    @Transactional
     public Complaint createComplaint(
             Complaint complaint,
             String email) {
@@ -44,18 +78,47 @@ public class ComplaintService {
         user loggedInUser = getUserByEmail(email);
 
         complaint.setUser(loggedInUser);
+
         complaint.setStatus("PENDING");
 
+        // Step 1: Detect priority automatically
+        priorityDetectionService.detectPriority(complaint);
+
+        // Step 2: Calculate SLA deadline
+        complaint.setSlaDeadline(
+                calculateSlaDeadline(complaint.getPriority())
+        );
+
+        // Step 3: Automatically assign admin
+        user assignedAdmin =
+                assignmentService.assignAdmin(complaint);
+
+        complaint.setAssignedAdmin(assignedAdmin);
+
+        // Step 4: Save complaint
         Complaint savedComplaint =
                 complaintRepository.save(complaint);
 
-        notificationService.notifyAllAdmins(
-                "New complaint submitted: " +
-                savedComplaint.getTitle() +
-                " (Complaint ID: " +
-                savedComplaint.getId() + ")"
-        );
+        // Step 5: Notify assigned admin
+        if (assignedAdmin != null) {
 
+            notificationService.notifyUser(
+                    assignedAdmin,
+                    "New complaint assigned to you. Complaint ID: "
+                            + savedComplaint.getId()
+            );
+
+        } else {
+
+            notificationService.notifyAllAdmins(
+                    "Complaint ID "
+                            + savedComplaint.getId()
+                            + " is UNASSIGNED. Department: "
+                            + savedComplaint.getCategory()
+            );
+        }
+
+        // Step 6: Send submission email
         emailNotificationService.sendComplaintSubmitted(
                 loggedInUser,
                 savedComplaint
@@ -64,17 +127,24 @@ public class ComplaintService {
         return savedComplaint;
     }
 
+    // Get all complaints
     public List<Complaint> getAllComplaints() {
+
         return complaintRepository.findAll();
     }
 
+    // Get complaint by ID
     public Complaint getComplaintById(Long id) {
+
         return complaintRepository.findById(id)
                 .orElseThrow(() ->
                         new RuntimeException("Complaint not found"));
     }
 
-    public List<Complaint> getUserComplaintsByEmail(String email) {
+    // Get complaints submitted by logged-in user
+    public List<Complaint> getUserComplaintsByEmail(
+            String email) {
+
         user loggedInUser = getUserByEmail(email);
 
         return complaintRepository.findByUserId(
@@ -82,6 +152,7 @@ public class ComplaintService {
         );
     }
 
+    // Get complaint by ID for its owner
     public Complaint getComplaintByIdForUser(
             Long id,
             String email) {
@@ -99,6 +170,7 @@ public class ComplaintService {
         return complaint;
     }
 
+    // Update complaint status
     public Complaint updateComplaintStatus(
             Long id,
             String status) {
@@ -111,6 +183,7 @@ public class ComplaintService {
                 complaintRepository.save(complaint);
 
         if (updatedComplaint.getUser() != null) {
+
             emailNotificationService.sendStatusUpdated(
                     updatedComplaint.getUser(),
                     updatedComplaint
@@ -120,6 +193,7 @@ public class ComplaintService {
         return updatedComplaint;
     }
 
+    // Delete complaint for its owner
     public void deleteComplaintForUser(
             Long id,
             String email) {

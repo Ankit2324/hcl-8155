@@ -538,3 +538,79 @@
     padding: 22px;
   }
 }
+
+/* ================================
+   COMPLAINT ANALYTICS
+================================ */
+
+.admin-analytics {
+  margin-bottom: 30px;
+  padding: 25px;
+  background: #ffffff;
+  border: 1px solid #e5eaf2;
+  border-radius: 17px;
+  box-shadow: 0 4px 18px rgba(25, 55, 100, 0.04);
+}
+
+.admin-analytics-heading {
+  margin-bottom: 22px;
+}
+
+.admin-analytics-heading h2 {
+  margin: 0 0 7px;
+  color: #17365d;
+  font-size: 23px;
+}
+
+.admin-analytics-heading p {
+  margin: 0;
+  color: #64748b;
+}
+
+.admin-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.admin-chart-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  background: #fbfdff;
+}
+
+.admin-chart-card h3 {
+  margin: 0 0 15px;
+  color: #334155;
+  font-size: 17px;
+}
+
+.admin-chart-wide {
+  grid-column: 1 / -1;
+}
+
+.admin-chart-empty {
+  height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #64748b;
+  font-size: 14px;
+}
+
+@media (max-width: 700px) {
+  .admin-chart-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-chart-wide {
+    grid-column: auto;
+  }
+
+  .admin-analytics {
+    padding: 16px;
+  }
+}
+
